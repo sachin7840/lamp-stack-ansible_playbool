@@ -1,0 +1,176 @@
+---
+- name: To install LAMP stack on RHEL 9
+  hosts: web
+
+  collections:
+    - ansible.posix
+    - community.mysql
+
+  vars:
+    mariadb_root_password: "redhat"
+
+  tasks:
+    - name: To install httpd web server
+      yum:
+        name: httpd
+        state: present
+
+    - name: Install Python 3 and pip for Python 3
+      yum:
+        name:
+          - python3
+          - python3-pip
+        state: present
+
+
+    - name: Install MariaDB Server and Client
+      yum:
+        name:
+          - mariadb-server
+          - mariadb
+        state: present
+
+    - name: Install PHP and essential modules
+      yum:
+        name:
+          - php
+          - php-common
+          - php-cli
+        state: present
+
+    - name: Start & enable httpd
+      service:
+        name: httpd
+        state: started
+        enabled: true
+
+    - name: Start & enable mariadb server
+      service:
+        name: mariadb
+        state: started
+        enabled: true
+
+    - name: Firewall configuration for Apache HTTP
+      firewalld:
+        service: http
+        zone: public
+        state: enabled
+        permanent: true
+        immediate: true
+
+    - name: Firewall configuration for Apache HTTPS
+      firewalld:
+        service: https
+        zone: public
+        state: enabled
+        permanent: true
+        immediate: true
+
+    - name: Ensure PyMySQL is installed (required for mysql_user module)
+      pip:
+        name: PyMySQL
+        state: present
+
+    - name: Update MariaDB root password
+      mysql_user:
+        name: root
+        host: "{{ item }}"
+        password: "{{ mariadb_root_password }}"
+        state: present
+        login_unix_socket: /var/lib/mysql/mysql.sock
+      loop:
+        - 127.0.0.1
+        - ::1
+        - localhost
+
+    - name: Remove anonymous MySQL users
+      mysql_user:
+        name: ""
+        host: "{{ item }}"
+        state: absent
+        login_user: root
+        login_password: "{{ mariadb_root_password }}"
+        login_unix_socket: /var/lib/mysql/mysql.sock
+      loop:
+        - localhost
+        - "{{ ansible_hostname }}"
+
+    - name: Remove MySQL test database
+      mysql_db:
+        name: test
+        state: absent
+        login_user: root
+        login_password: "{{ mariadb_root_password }}"
+        login_unix_socket: /var/lib/mysql/mysql.sock
+
+    - name: Remove remote root login
+      mysql_user:
+        name: root
+        host: "{{ item }}"
+        state: absent
+        login_user: root
+        login_password: "{{ mariadb_root_password }}"
+        login_unix_socket: /var/lib/mysql/mysql.sock
+      loop:
+        - "{{ ansible_hostname }}"
+        - "%"
+
+    - name: Create phpinfo file
+      copy:
+        content: '<?php phpinfo(); ?>'
+        dest: /var/www/html/info.php
+        mode: '0644'
+
+    - name: Set date.timezone in php.ini to Asia/Kolkata
+      lineinfile:
+        path: /etc/php.ini
+        regexp: '^;?date.timezone\s*=' # Matches commented or uncommented date.timezone line
+        line: 'date.timezone = Asia/Kolkata'
+        state: present
+
+    - name: install php php-mysqlnd php-json php-mbstring
+      yum:
+        name:
+          - php
+          - php-mysqlnd
+          - php-json
+          - php-mbstring
+        state: present
+
+    - name: Download PhpMyAdmin archive
+      get_url:
+        url: https://www.phpmyadmin.net/downloads/phpMyAdmin-latest-all-languages.tar.gz
+        dest: /var/www/html
+        mode: '0644'
+        
+    - name: Unarchive PhpMyAdmin
+      unarchive:
+        src: /var/www/html/phpMyAdmin-5.2.2-all-languages.tar.gz
+        dest: /var/www/html
+        remote_src: yes
+
+
+    - name: Rename the extracted directory to phpmyadmin
+      command:
+        cmd: "mv /var/www/html/phpMyAdmin-5.2.2-all-languages/ /var/www/html/phpmyadmin"
+      changed_when: true
+
+    - name: Copy phpMyAdmin sample config to active config
+      copy:
+        src: /var/www/html/phpmyadmin/config.sample.inc.php
+        dest: /var/www/html/phpmyadmin/config.inc.php
+        remote_src: yes
+        mode: '0644'
+
+    - name: Set blowfish_secret in phpMyAdmin config
+      ansible.builtin.lineinfile:
+        path: /var/www/html/phpmyadmin/config.inc.php
+        regexp: "^\\$cfg\\['blowfish_secret'\\]\\s*=\\s*'';"
+        line: "$cfg['blowfish_secret'] = '{{ mariadb_root_password }}';"
+        mode: '0644'
+
+    - name: Ensure HTTPD service is restarted
+      service:
+        name: httpd
+        state: restarted
+        

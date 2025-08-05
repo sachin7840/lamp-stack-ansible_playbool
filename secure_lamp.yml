@@ -1,0 +1,55 @@
+---
+- name: securing lamp-stack using ssl
+  hosts:  web
+  tasks:
+
+  - name: installing open ssl and it's dependency
+    yum:
+      name:
+        - mod_ssl
+        - openssl
+
+        
+  - name: To create /etc/httpd/ssl directory
+    ansible.builtin.file:
+      path: /etc/httpd/ssl
+      state: directory
+      mode: '0755'        
+
+  - name: creting priv key & certificate
+    ansible.builtin.command:
+      cmd: >
+        openssl req -x509 -nodes -days 365 -newkey rsa:2048
+        -keyout /etc/httpd/ssl/apache.key
+        -out /etc/httpd/ssl/apache.crt
+        -subj "/C=US/ST=Your State/L=Your City/O=Your Company/CN=your.domain.com"
+    args:
+      creates: /etc/httpd/ssl/apache.crt
+
+
+  - name: changing path of ssh certificat
+    lineinfile:
+      path: /etc/httpd/conf.d/ssl.conf
+      regexp: '^SSLCertificateFile '
+      line: "SSLCertificateFile /etc/httpd/ssl/apache.crt"
+      backup: true
+
+  - name: changing path of priv key 
+    lineinfile:
+      path: /etc/httpd/conf.d/ssl.conf
+      regexp: '^SSLCertificateKeyFile '
+      line: "SSLCertificateKeyFile /etc/httpd/ssl/apache.key "
+      backup: true      
+
+  - name: To restsrt httpd service
+    service:
+      name: httpd
+      state: restarted
+
+
+  - name:  editing /var/www/html/phpmyadmin/config.ini.php to force ssh
+    lineinfile:
+      path: /var/www/html/phpmyadmin/config.inc.php
+      line: "$cfg['ForceSSL'] = true;"
+      insertafter: EOF
+      backup: true      
